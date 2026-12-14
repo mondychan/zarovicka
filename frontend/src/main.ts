@@ -358,7 +358,7 @@ function close() {
 }
 dialog.oncancel = (ev) => {
   ev.preventDefault();
-  if (!submitting) {
+  if (!submitting || !save) {
     close();
     if (dirty) change();
   }
@@ -656,6 +656,10 @@ async function perform(run: () => Promise<void>) {
 }
 document.addEventListener("click", (ev) => {
   const el = (ev.target as Element).closest<HTMLElement>("[data-action]");
+  if (submitting && !save && el?.dataset.action === "close") {
+    close();
+    return;
+  }
   if (el?.dataset.action === "lock" && submitting) {
     lock().catch(problem);
     return;

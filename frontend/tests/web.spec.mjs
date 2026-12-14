@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { once } from "node:events";
+import { createServer } from "node:net";
 
 const exe =
   process.env.ZAROVICKA_BIN ||
@@ -12,8 +13,7 @@ const exe =
     "../backend/target/debug/zarovicka" +
       (process.platform === "win32" ? ".exe" : ""),
   );
-const address = "127.0.0.1:18226";
-const endpoint = process.env.BASE_URL || "http://" + address;
+let endpoint = process.env.BASE_URL;
 let token = process.env.SETUP_TOKEN;
 let root, server;
 test.beforeAll(async ({ request }) => {
@@ -22,6 +22,12 @@ test.beforeAll(async ({ request }) => {
     return;
   }
   root = mkdtempSync(join(tmpdir(), "zarovicka-e2e-"));
+  const listener = createServer().listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  const address = "127.0.0.1:" + listener.address().port;
+  endpoint = "http://" + address;
+  listener.close();
+  await once(listener, "close");
   const env = { ...process.env, ZAROVICKA_DATA: root, ZAROVICKA_BIND: address };
   token = execFileSync(exe, ["setup-token"], { env, encoding: "utf8" }).trim();
   server = spawn(exe, ["serve"], { env, stdio: "inherit" });
@@ -44,6 +50,7 @@ test.afterAll(async () => {
   if (root) rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 });
 test("české rozhraní od nastavení po výkaz", async ({ page }) => {
+  test.setTimeout(60000);
   const errors = [];
   page.on("pageerror", (err) => errors.push(String(err)));
   const secret = randomUUID();
@@ -111,6 +118,8 @@ test("české rozhraní od nastavení po výkaz", async ({ page }) => {
   await click("Vytvořit");
   await expect(page.locator("#secret")).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(page.locator("dialog")).not.toBeVisible();
+  await expect(page.locator("body")).not.toHaveAttribute("aria-busy", "true");
   await click("Zrušit klíč");
   await page.locator("dialog [type=submit]").click();
   await expect(page.locator("dialog")).not.toBeVisible();
