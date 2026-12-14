@@ -132,6 +132,13 @@ fn wrap(s: &str, font: &ttf_parser::Face<'_>, size: f32, width: f32) -> Vec<Stri
     lines.push(buf);
     lines
 }
+const BOTTOM: f32 = 22.;
+const CONTINUATION_TOP: f32 = 252.;
+fn needs_new_page(y: f32, note_lines: usize) -> bool {
+    // Keep the time and the note together unless the note itself spans pages.
+    let last_line_offset = (note_lines as f32 * 6.).min(CONTINUATION_TOP - BOTTOM - 1.);
+    y - last_line_offset <= BOTTOM
+}
 fn pdf(v: &Value) -> Result<Vec<u8>, Error> {
     let t = zone(v);
     let prices = v.get("amount").is_some();
@@ -167,6 +174,7 @@ fn pdf(v: &Value) -> Result<Vec<u8>, Error> {
         h
     };
     rows.push((8., header()));
+    let mut tasks = std::collections::VecDeque::new();
     for r in v["rows"].as_array().into_iter().flatten() {
         let mut cells = vec![
             (15., local(&r["start"], t)),
@@ -177,8 +185,10 @@ fn pdf(v: &Value) -> Result<Vec<u8>, Error> {
         if prices {
             cells.extend([(135., cash(&r["rate"])), (164., cash(&r["amount"]))])
         }
+        let notes = wrap(text(&r["note"]), &face, 9., 174.);
+        tasks.push_back((rows.len(), notes.len()));
         rows.push((8., cells));
-        for note in wrap(text(&r["note"]), &face, 9., 174.) {
+        for note in notes {
             rows.push((9., vec![(18., note)]))
         }
         rows.push((4., vec![]));
@@ -219,9 +229,17 @@ fn pdf(v: &Value) -> Result<Vec<u8>, Error> {
             for (x, s) in header() {
                 draw(&s, 8., x, y)
             }
-            y -= 7.;
+            y = CONTINUATION_TOP;
         }
-        while i < rows.len() && y > 22. {
+        while i < rows.len() && y > BOTTOM {
+            if let Some(&(start, lines)) = tasks.front()
+                && i == start
+            {
+                if needs_new_page(y, lines) {
+                    break;
+                }
+                tasks.pop_front();
+            }
             let (size, cells) = &rows[i];
             let accent = *size == 11. || cells.first().is_some_and(|(_, s)| s == "Začátek");
             let rgb = if accent {
@@ -265,6 +283,13 @@ pub fn download(v: &Value, is_pdf: bool) -> Result<Response, Error> {
         data,
     )
         .into_response())
+}
+#[test]
+fn page_break_before_task() {
+    assert!(needs_new_page(28., 1));
+    assert!(!needs_new_page(29., 1));
+    assert!(needs_new_page(40., 3));
+    assert!(!needs_new_page(CONTINUATION_TOP, 1000));
 }
 #[test]
 fn export_test() {

@@ -1,5 +1,9 @@
 # Změny
 
+## 1.0.2
+
+PDF přesune celý úkol včetně poznámky na další stranu, pokud se do zbytku stránky nevejde. Delší poznámky mohou pokračovat na dalších stranách.
+
 ## 1.0.1
 
 Dialog s vydaným API klíčem lze zavřít i během aktualizace seznamu. Test prohlížeče ověřuje jeho zavření a používá vlastní port.
