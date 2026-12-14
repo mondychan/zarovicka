@@ -1,0 +1,72 @@
+name: Release
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+env:
+  IMAGE: ghcr.io/mondychan/zarovicka
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+  build:
+    needs: verify
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            os: ubuntu-24.04
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Validate release
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("backend/Cargo.toml","rb"))["package"]["version"])')
+          test "v$version" = "$GITHUB_REF_NAME"
+          test "$(node -p 'require("./frontend/package.json").version')" = "$version"
+      - run: docker buildx create --use
+      - name: Build and test
+        run: |
+          docker buildx build --load -t zarovicka:test .
+          python3 tests/deployment/smoke.py zarovicka:test
+      - name: Scan dependencies
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.3 image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 zarovicka:test
+      - name: Publish tested build with attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --push --provenance=mode=max --sbom=true --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$IMAGE:$GITHUB_SHA-$ARCH" .
+  manifest:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PRERELEASE: ${{ github.event.release.prerelease }}
+    steps:
+      - name: Publish version and verify anonymous pull
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          version=${GITHUB_REF_NAME#v}
+          tags=(-t "$IMAGE:$version")
+          if [[ "$PRERELEASE" == false && "$version" != *-* ]]; then
+            tags+=(-t "$IMAGE:${version%.*}" -t "$IMAGE:${version%%.*}" -t "$IMAGE:latest")
+          fi
+          docker buildx imagetools create "${tags[@]}" "$IMAGE:$GITHUB_SHA-amd64" "$IMAGE:$GITHUB_SHA-arm64"
+          digest=$(docker buildx imagetools inspect "$IMAGE:$version" --format '{{.Manifest.Digest}}')
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
+          printf '\nDocker `%s:%s`\n\nDigest `%s`\n\nPo záloze nastavte uvedenou verzi v Compose a spusťte `docker compose pull` a `docker compose up -d`.\n' "$IMAGE" "$version" "$digest" >> notes.md
+          gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --notes-file notes.md
+          docker logout ghcr.io
+          docker pull "$IMAGE:$version"

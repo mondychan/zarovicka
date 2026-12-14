@@ -1,0 +1,19 @@
+services:
+  zarovicka:
+    image: ${ZAROVICKA_IMAGE:-ghcr.io/mondychan/zarovicka:1.0.0}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ZAROVICKA_PORT:-8080}:8080"
+    volumes:
+      - zarovicka-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+      - /run:rw,noexec,nosuid,size=4m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ulimits:
+      core: 0
+volumes:
+  zarovicka-data:
