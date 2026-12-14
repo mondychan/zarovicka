@@ -134,8 +134,10 @@ async function openWeb() {
   lastActivity = lastTouch = Date.now();
   app.innerHTML = ui.shell(page);
   events?.close();
-  events = new EventSource("/api/v1/events");
+  const stream = new EventSource("/api/v1/events");
+  events = stream;
   events.onmessage = (ev) => {
+    if (events !== stream) return;
     if (ev.data === "locked") gate(true);
     else change();
   };
@@ -144,12 +146,12 @@ async function openWeb() {
     missed = true;
     api<Status>("status")
       .then((s) => {
-        if (!s.authenticated) gate(true);
+        if (events === stream && !s.authenticated) gate(true);
       })
       .catch(() => {});
   };
   events.onopen = () => {
-    if (missed) {
+    if (events === stream && missed) {
       missed = false;
       change();
     }
